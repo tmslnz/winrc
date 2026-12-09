@@ -1698,8 +1698,17 @@ function Install-SyncthingService {
     if (-Not $Secure1 -or -Not $Secure2) {
         return
     }
-    $pwd1_text = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure1))
-    $pwd2_text = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure2))
+    # Free the unmanaged BSTR copies of the passwords as soon as they are read.
+    $bstr1 = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure1)
+    $bstr2 = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Secure2)
+    try {
+        $pwd1_text = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr1)
+        $pwd2_text = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr2)
+    }
+    finally {
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr1)
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr2)
+    }
     if ($pwd1_text -ne $pwd2_text) {
         Write-Warning -Message 'Passwords did not match. Try again.' -WarningAction Continue
         return
@@ -1711,8 +1720,6 @@ function Install-SyncthingService {
         $pwd2_text = $args[3]
         Write-Host $account
         Write-Host $servicename
-        Write-Host $Secure1
-        Write-Host $pwd2_text
         # Start
         New-LocalUser -Name "$account" -Password $Secure1 -UserMayNotChangePassword -ErrorAction SilentlyContinue
         Add-LocalGroupMember -Group "Users" -Member "$account" -ErrorAction SilentlyContinue
