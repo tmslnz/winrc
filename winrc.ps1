@@ -984,7 +984,10 @@ function Update-Winrc {
         throw 'Could not obtain remote winrc.ps1 from any configured source.'
     }
 
-    $currentText = [IO.File]::ReadAllText($script:WinrcSourcePath)
+    # The remote text is CRLF-normalized, so normalize the local copy the same way
+    # before hashing: an LF copy on disk (the Quick start download, or a clone with
+    # core.autocrlf=false) must not count as different from identical remote code.
+    $currentText = [regex]::Replace([IO.File]::ReadAllText($script:WinrcSourcePath), "\r?\n", "`r`n")
     $currentHash = Get-FileHashValue -InputObject $currentText
     $needUpdate = $Force -or ($remote.Hash -ne $currentHash)
 
@@ -1219,7 +1222,9 @@ function Start-WinrcUpdateCheck {
             $remote = [regex]::Replace([string]$remote, "\r?\n", "`r`n")
 
             if (-not (Test-Path $srcPath)) { return }
-            $current = [IO.File]::ReadAllText($srcPath)
+            # Same line-ending normalization as the remote, so an LF copy on disk is
+            # not mistaken for an outdated one.
+            $current = [regex]::Replace([IO.File]::ReadAllText($srcPath), "\r?\n", "`r`n")
             if ((Get-FileHashValue -InputObject $current) -eq (Get-FileHashValue -InputObject $remote)) {
                 return   # already up to date
             }
