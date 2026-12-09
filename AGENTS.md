@@ -39,6 +39,11 @@ manifest, or CI — the script is the whole product.
   intentional; do not "fix" them for PSScriptAnalyzer.
 - Section header comments are numbered but appear out of file order (1, 5, 4, 3, 2, 6,
   7, 8). Numeric order does not match file order.
+- Avoid caching by default. Run tool init (e.g. `<tool> init powershell | Invoke-Expression`)
+  live in `Main` unless a measured cost on Windows justifies a cache. When one does,
+  record the measurement in a comment beside the cache, and regenerate it from
+  `Invoke-WinrcConfigure` so it follows the existing hash gate instead of adding new
+  invalidation logic.
 
 ## Self-update
 
