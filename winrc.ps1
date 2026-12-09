@@ -61,11 +61,12 @@ $script:WinrcStateFile = Join-Path $env:LOCALAPPDATA 'winrc\winrc.state.json'
 
 function Main {
     Show-WinrcUpdateNotice
-    # Per-session only: PSReadLine options and the mise/zoxide hooks do not persist,
-    # so they must be applied on every shell.
+    # Per-session only: PSReadLine options, the mise/zoxide hooks and the carapace Tab
+    # handler do not persist, so they must be applied on every shell.
     Set-ConfigPowershell
     Set-ConfigMise
     Set-ConfigZoxide
+    Set-ConfigCarapace
     # Persistent file config is hash-gated: it re-applies only when winrc.ps1
     # changes (self-update, git pull, or a manual edit), not on every shell.
     Invoke-WinrcConfigureIfNeeded
@@ -439,6 +440,53 @@ function Set-ConfigZoxide {
         return
     }
     Invoke-Expression $init
+}
+
+function Set-ConfigCarapace {
+    <#
+    Binds Tab to a menu completion backed by carapace (https://carapace.sh), which
+    completes the flags and subcommands of 1000+ external programs.
+
+    carapace loads on the first Tab press, not at startup: starting the binary costs
+    ~130 ms of Go package init alone, and the full init measured ~300-480 ms against
+    ~115-170 ms when dot-sourced from a file (pwsh 7.4, 4-core Linux VM). Loading it
+    lazily keeps that cost off shell startup without a cache to keep in step.
+    MenuComplete is required for carapace's per-flag descriptions to show.
+    #>
+    if (-Not (Get-Command carapace -CommandType Application -ErrorAction SilentlyContinue)) { return }
+    # carapace colours its menu entries; reverse video keeps the selected one legible.
+    Set-PSReadLineOption -Colors @{ Selection = "$([char]27)[7m" }
+    Set-PSReadLineKeyHandler -Key Tab -BriefDescription 'CarapaceMenuComplete' `
+        -Description 'Load carapace completers on first use, then MenuComplete' -ScriptBlock {
+        param($key, $arg)
+        if (-Not $global:WinrcCarapaceLoaded) {
+            $global:WinrcCarapaceLoaded = $true
+            Import-WinrcCarapace
+        }
+        [Microsoft.PowerShell.PSConsoleReadLine]::MenuComplete($key, $arg)
+    }
+}
+
+function Import-WinrcCarapace {
+    <#
+    Runs carapace's PowerShell init, which registers its native completers. Called once
+    per session by the Tab handler that Set-ConfigCarapace installs.
+    #>
+    $exe = Get-Command carapace -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-Not $exe) { return }
+    # Same guard as Set-ConfigMise: a launcher that fails to start yields no script.
+    $init = (& $exe.Source _carapace powershell) | Out-String
+    if ([string]::IsNullOrWhiteSpace($init)) {
+        Write-Warning "winrc: 'carapace _carapace powershell' produced no output; skipping carapace."
+        return
+    }
+    try {
+        # The init defines helper functions its completer calls; keep them after return.
+        Invoke-WithGlobalFunctions { $init | Invoke-Expression }
+    }
+    catch {
+        Write-Warning "winrc: carapace init failed: $_"
+    }
 }
 
 function Set-ConfigNpm {
@@ -1630,6 +1678,7 @@ function Install-ScoopApps {
     $list = @'
 1password-cli
 bitwarden-cli
+carapace-bin
 docker
 docker-buildx
 everything-cli

@@ -73,6 +73,15 @@ Windows PowerShell 5.1 mise updates at the next prompt rather than on `cd`; winr
 `MISE_PWSH_CHPWD_WARNING=0` to silence mise's startup warning about it, unless you have
 already set that variable.
 
+When `carapace` is installed (scoop package `carapace-bin`), Tab completes the flags and
+subcommands of external programs too, with a description beside each entry: `wget <Tab>`
+lists its options and `wget --rec<Tab>` completes `--recursive`. Tab switches to a menu
+(`MenuComplete`) so those descriptions show. carapace loads on the first Tab press of a
+session, which adds roughly 0.3 s to that one press and nothing to shell startup. Each
+later Tab runs the carapace binary once. On Windows PowerShell 5.1, `wget` and `curl` are
+aliases for `Invoke-WebRequest`, so Tab after them completes that cmdlet's parameters
+instead.
+
 ## The `winrc` command
 
 Every user-facing function is also reachable through one entry point, so you can find
@@ -182,8 +191,8 @@ whenever `winrc.ps1` changes:
 Because the hash includes the script's path, moving or renaming the repo also triggers
 a re-run, which re-points the profile loader at the new location.
 
-Per-session-only work stays in `Main`: the PSReadLine tuning and the mise and zoxide hooks are
-re-applied on every shell (they do not persist to disk).
+Per-session-only work stays in `Main`: the PSReadLine tuning, the mise and zoxide hooks and the
+carapace Tab handler are re-applied on every shell (they do not persist to disk).
 
 To force a re-apply without editing the file:
 
