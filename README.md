@@ -115,6 +115,11 @@ Update sources (controlled by `$script:WinrcUpdateSource`, default `auto`):
 A SHA-256 content hash decides whether an update is needed; the previous file is kept as
 `winrc.ps1.bak`.
 
+When `winrc.ps1` sits in a git checkout, the self-updater leaves it to git: the periodic
+check is skipped, and `Update-Winrc` only warns and returns, so it never discards
+uncommitted edits or local commits. Update a clone with `git pull`. `-CheckOnly` still
+works there, and `-Force` overwrites the working copy on purpose.
+
 ### Periodic auto-check
 
 When enabled (default), winrc checks for updates **automatically** on shell start, at most

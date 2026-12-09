@@ -957,6 +957,13 @@ function Update-Winrc {
         [string]$Source = $script:WinrcUpdateSource
     )
     $ErrorActionPreference = 'Stop'
+    # A git checkout belongs to git: replacing the file with the remote copy would
+    # silently discard uncommitted edits and local commits. -CheckOnly changes nothing,
+    # and -Force is the explicit opt-in to overwrite the working copy.
+    if ((Test-WinrcGitCheckout) -and -not $Force -and -not $CheckOnly) {
+        Write-Warning "winrc: '$(Split-Path -Parent $script:WinrcSourcePath)' is a git checkout; update it with 'git pull', or pass -Force to overwrite the working copy."
+        return
+    }
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
     $remote = $null
@@ -1060,6 +1067,21 @@ function Get-WinrcRemoteContent {
     }
 }
 
+function Test-WinrcGitCheckout {
+    <#
+    .SYNOPSIS
+        Returns $true when winrc.ps1 sits at the root of a git work tree (a clone or
+        a worktree, where .git is a file), so the self-updater leaves it to git.
+    #>
+    param(
+        [string]$Path = $script:WinrcSourcePath
+    )
+    if (-not $Path) { return $false }
+    $dir = Split-Path -Parent $Path
+    if (-not $dir) { return $false }
+    Test-Path -LiteralPath (Join-Path $dir '.git')
+}
+
 function Get-FileHashValue {
     <#
     .SYNOPSIS
@@ -1160,6 +1182,8 @@ function Start-WinrcUpdateCheck {
         shell starts. The check time is recorded regardless of outcome so we don't
         re-attempt on every launch.
     #>
+    # A git checkout is updated with git; the background job would overwrite local edits.
+    if (Test-WinrcGitCheckout) { return }
     if (-not (Test-WinrcUpdateDue)) { return }
 
     # Record the attempt before launching so a slow/offline check can't cause us to
