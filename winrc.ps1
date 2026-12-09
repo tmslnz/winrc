@@ -47,7 +47,7 @@ $script:WinrcBranch = 'main'
 # --- Periodic auto-check -------------------------------------------------------
 # When $script:WinrcAutoCheck is $true, winrc checks for updates in the background
 # on load, at most once per $script:WinrcAutoCheckIntervalDays. The check is silent
-# (runs as a background job so it never delays prompt startup), and when an update
+# (runs in a background runspace so it never delays prompt startup), and when an update
 # is found it is staged to disk; the new code takes effect on the next new shell
 # (the check never force-reloads the running session mid-command).
 $script:WinrcAutoCheck = $true
@@ -1179,13 +1179,14 @@ function Start-WinrcUpdateCheck {
     .SYNOPSIS
         Kicks off the periodic self-update check if it is due.
     .DESCRIPTION
-        Runs the actual check as a background job so it never delays prompt startup.
+        Runs the actual check in a background runspace so it never delays prompt
+        startup.
         When an update is found it is staged to disk (no in-session reload) and a
         one-shot notice marker is written; the new code takes effect the next time a
         shell starts. The check time is recorded regardless of outcome so we don't
         re-attempt on every launch.
     #>
-    # A git checkout is updated with git; the background job would overwrite local edits.
+    # A git checkout is updated with git; the background check would overwrite local edits.
     if (Test-WinrcGitCheckout) { return }
     if (-not (Test-WinrcUpdateDue)) { return }
 
@@ -1194,55 +1195,63 @@ function Start-WinrcUpdateCheck {
     Write-WinrcState -LastCheckUtc ([datetime]::UtcNow)
 
     $noticePath = Join-Path (Split-Path -Parent $script:WinrcStateFile) 'update-staged.txt'
-    # The job stages the update and drops a marker file that Main picks up on the
-    # next shell to print a one-time notice. (Events tied to a job's session can
+    # The check stages the update and drops a marker file that Main picks up on the
+    # next shell to print a one-time notice. (Events tied to a background session can
     # leak, so a marker file is more robust.)
+    # The check runs in a runspace inside this process rather than as a Start-Job:
+    # a job spawns a whole PowerShell process during profile load, which costs far
+    # more than the check itself, most of all on Windows PowerShell 5.1.
+    $check = {
+        param($srcPath, $repo, $branch, $noticePath)
+        $ProgressPreference = 'SilentlyContinue'
+        function Get-FileHashValue {
+            param([string]$InputObject)
+            $sb = [Security.Cryptography.SHA256]::Create()
+            try {
+                $bytes = [Text.Encoding]::UTF8.GetBytes($InputObject)
+                $hash = $sb.ComputeHash($bytes)
+                return ([BitConverter]::ToString($hash)).Replace('-', '').ToLowerInvariant()
+            }
+            finally { $sb.Dispose() }
+        }
+        # Raw-branch check is used for the periodic pass (release lookup would
+        # need two network calls and adds no value for a silent background check).
+        $url = "https://raw.githubusercontent.com/$repo/$branch/winrc.ps1"
+        try {
+            $remote = (Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 10).Content
+        }
+        catch { return }   # offline / transient -> silently skip
+        # GitHub serves LF; normalize to CRLF so the comparison and the staged
+        # file match a Windows checkout.
+        $remote = [regex]::Replace([string]$remote, "\r?\n", "`r`n")
+
+        if (-not (Test-Path $srcPath)) { return }
+        # Same line-ending normalization as the remote, so an LF copy on disk is
+        # not mistaken for an outdated one.
+        $current = [regex]::Replace([IO.File]::ReadAllText($srcPath), "\r?\n", "`r`n")
+        if ((Get-FileHashValue -InputObject $current) -eq (Get-FileHashValue -InputObject $remote)) {
+            return   # already up to date
+        }
+
+        # Stage the update to disk atomically and signal the next shell.
+        $tmp = Join-Path (Split-Path -Parent $srcPath) (".$((Split-Path -Leaf $srcPath)).tmp.$PID")
+        try {
+            [IO.File]::WriteAllText($tmp, $remote, [Text.UTF8Encoding]::new($false))
+            Copy-Item -Path $srcPath -Destination "$srcPath.bak" -Force -ErrorAction SilentlyContinue
+            Move-Item -Path $tmp -Destination $srcPath -Force
+            $dir = Split-Path -Parent $noticePath
+            if ($dir) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+            [IO.File]::WriteAllText($noticePath, [DateTime]::UtcNow.ToString('o'), [Text.UTF8Encoding]::new($false))
+        }
+        catch {
+            if (Test-Path $tmp) { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
+        }
+    }
     try {
-        Start-Job -ScriptBlock {
-            param($srcPath, $repo, $branch, $noticePath)
-            function Get-FileHashValue {
-                param([string]$InputObject)
-                $sb = [Security.Cryptography.SHA256]::Create()
-                try {
-                    $bytes = [Text.Encoding]::UTF8.GetBytes($InputObject)
-                    $hash = $sb.ComputeHash($bytes)
-                    return ([BitConverter]::ToString($hash)).Replace('-', '').ToLowerInvariant()
-                }
-                finally { $sb.Dispose() }
-            }
-            # Raw-branch check is used for the periodic pass (release lookup would
-            # need two network calls and adds no value for a silent background check).
-            $url = "https://raw.githubusercontent.com/$repo/$branch/winrc.ps1"
-            try {
-                $remote = (Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 10).Content
-            }
-            catch { return }   # offline / transient -> silently skip
-            # GitHub serves LF; normalize to CRLF so the comparison and the staged
-            # file match a Windows checkout.
-            $remote = [regex]::Replace([string]$remote, "\r?\n", "`r`n")
-
-            if (-not (Test-Path $srcPath)) { return }
-            # Same line-ending normalization as the remote, so an LF copy on disk is
-            # not mistaken for an outdated one.
-            $current = [regex]::Replace([IO.File]::ReadAllText($srcPath), "\r?\n", "`r`n")
-            if ((Get-FileHashValue -InputObject $current) -eq (Get-FileHashValue -InputObject $remote)) {
-                return   # already up to date
-            }
-
-            # Stage the update to disk atomically and signal the next shell.
-            $tmp = Join-Path (Split-Path -Parent $srcPath) (".$((Split-Path -Leaf $srcPath)).tmp.$PID")
-            try {
-                [IO.File]::WriteAllText($tmp, $remote, [Text.UTF8Encoding]::new($false))
-                Copy-Item -Path $srcPath -Destination "$srcPath.bak" -Force -ErrorAction SilentlyContinue
-                Move-Item -Path $tmp -Destination $srcPath -Force
-                $dir = Split-Path -Parent $noticePath
-                if ($dir) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-                [IO.File]::WriteAllText($noticePath, [DateTime]::UtcNow.ToString('o'), [Text.UTF8Encoding]::new($false))
-            }
-            catch {
-                if (Test-Path $tmp) { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
-            }
-        } -ArgumentList $script:WinrcSourcePath, $script:WinrcRepo, $script:WinrcBranch, $noticePath | Out-Null
+        $ps = [powershell]::Create([initialsessionstate]::CreateDefault2())
+        [void]$ps.AddScript($check.ToString()).AddArgument($script:WinrcSourcePath).AddArgument($script:WinrcRepo).AddArgument($script:WinrcBranch).AddArgument($noticePath)
+        # Keep a reference for the life of the session; the runspace ends with the shell.
+        $script:WinrcUpdateCheck = @{ PowerShell = $ps; Handle = $ps.BeginInvoke() }
     }
     catch {
         # Background check is best-effort; never let it break the shell.

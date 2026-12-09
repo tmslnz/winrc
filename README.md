@@ -123,7 +123,7 @@ works there, and `-Force` overwrites the working copy on purpose.
 ### Periodic auto-check
 
 When enabled (default), winrc checks for updates **automatically** on shell start, at most
-once every few days, as a **background job** — so it never delays prompt startup and never
+once every few days, in a **background runspace** inside the shell's own process — so it never delays prompt startup and never
 interrupts a running command. When an update is found it is staged to disk; the next new
 shell loads it and prints a one-line notice. Shells that were already open keep the old
 code until you open a new one.
