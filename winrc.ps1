@@ -1359,9 +1359,10 @@ function Test-IsMacOS {
 }
 
 function Test-IsAdmin {
-    if (Test-IsLinux -or Test-IsMacOS) {
-        if ($(id -g) -eq 0 ) { return $true }
-        else { return $false }
+    # Each test needs its own parentheses: unwrapped, `-or Test-IsMacOS` would be
+    # passed to Test-IsLinux as arguments. Root is uid 0; the group id says nothing.
+    if ((Test-IsLinux) -or (Test-IsMacOS)) {
+        return ((id -u) -eq '0')
     }
     if (Test-IsWindows) {
         $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
