@@ -1252,13 +1252,15 @@ function Start-WinrcUpdateCheck {
 function Show-WinrcUpdateNotice {
     <#
     .SYNOPSIS
-        Prints a one-time notice when a background auto-check staged an update that
-        hasn't been acknowledged yet, then clears the marker.
+        Prints a one-time notice when a background auto-check staged an update, then
+        clears the marker. By then the update is already loaded in this shell.
     #>
     $notice = Join-Path (Split-Path -Parent $script:WinrcStateFile) 'update-staged.txt'
     if (-not (Test-Path -LiteralPath $notice)) { return }
     $stagedAt = Get-Content -Raw -LiteralPath $notice
-    Write-Host "`n[winrc] an update was staged ($stagedAt) and will be active in a new shell. Run 'Update-Winrc' to apply it now." -ForegroundColor Cyan
+    # The marker is read by the shell after the one that staged the update, and that
+    # shell has already loaded the new file, so the update is live here.
+    Write-Host "`n[winrc] updated in the background ($stagedAt); this shell runs the new version." -ForegroundColor Cyan
     Remove-Item -LiteralPath $notice -Force -ErrorAction SilentlyContinue
 }
 
